@@ -1,0 +1,10 @@
+data:extend({
+ {type="string-setting",name="lpb-battery-position",setting_type="runtime-per-user",default_value="same",allowed_values={"same","top","bottom","off"}},
+ {type="string-setting",name="lpb-icons",setting_type="runtime-per-user",default_value="bottom",allowed_values={"top","bottom","off"}},
+ {type="bool-setting",name="lpb-enabled",setting_type="runtime-per-user",default_value=true},
+ {type="bool-setting",name="lpb-background",setting_type="runtime-per-user",default_value=true},
+ {type="int-setting",name="lpb-interval",setting_type="startup",default_value=1,allowed_values={1,5,10,60}},
+ {type="int-setting",name="lpb-right",setting_type="runtime-per-user",default_value=280,minimum_value=0,maximum_value=4000},
+ {type="int-setting",name="lpb-top",setting_type="runtime-per-user",default_value=44,minimum_value=0,maximum_value=4000},
+ {type="bool-setting",name="lpb-remote",setting_type="runtime-per-user",default_value=false}
+})
