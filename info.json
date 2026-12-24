@@ -1,6 +1,6 @@
 {
  "name":"LocalPowerBar","version":"0.1.7","title":"Local Power Bar",
- "author":"ChatGPT","factorio_version":"2.1",
+ "author":"Casishur","factorio_version":"2.1",
  "dependencies":["base >= 2.1.0"],
  "description":"Lokale Stromanzeige mit Bedarfsmarke. Diagnose mit /netztest."
 }
