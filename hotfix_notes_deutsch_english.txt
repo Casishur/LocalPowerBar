@@ -1,0 +1,48 @@
+========================================================
+Local Power Bar 0.1.8 - 
+========================================================
+
+Behobene Probleme & Anpassungen:
+--------------------------------
+1. Eigene Positions-Einstellungen für die Karten-/Fernansicht:
+   - Der bisher fest einprogrammierte Versatz von 12 Pixeln nach links in der Fernansicht wurde entfernt.
+   - Neue spielerspezifische Mod-Einstellungen hinzugefügt:
+     * lpb-right-remote (Abstand vom rechten Rand in der Kartenansicht, Standard: 292)
+     * lpb-top-remote (Abstand von oben in der Kartenansicht, Standard: 44)
+   - Sprachdateien (Englisch & Deutsch) um die neuen Bezeichnungen ergänzt.
+
+2. Sofortige Synchronisierung beim Ansichtswechsel:
+   - Das Ereignis `on_player_controller_changed` wurde in `control.lua` eingebunden.
+   - Beim Betreten und Verlassen der Karten-/Fernansicht wird die Position der Anzeige nun ohne Verzögerung sofort aktualisiert.
+
+3. Sanfte Glättung der Anzeige (Anti-Flackern):
+   - Eine Glättung (Interpolation über `SMOOTH_ALPHA = 0.25`) für Energiebalken, Bedarfsmarke und Akkuanzeige wurde pro Spieler im `storage` eingeführt.
+   - Kurze Lastspitzen oder schnelle Wechsel lassen die Balken nicht mehr hart hin- und herspringen.
+
+4. Entprelltes Ausblenden bei fehlendem Netz:
+   - Durch `HIDE_GRACE_UPDATES = 2` wird die Anzeige nicht mehr sofort ausgeblendet, wenn beim Umschalten für einen einzelnen Tick kein Stromnetz erkannt wird.
+
+
+========================================================
+Local Power Bar 0.1.8 - 
+========================================================
+
+Fixes & Adjustments:
+--------------------
+1. Separate position settings for map/remote view:
+   - Removed the hardcoded 12-pixel left offset previously used in remote view.
+   - Added new per-player mod settings:
+     * lpb-right-remote (Right margin in map view, default: 292)
+     * lpb-top-remote (Top margin in map view, default: 44)
+   - Updated both English and German locale files with the new setting names.
+
+2. Instant synchronization on view change:
+   - Added the `on_player_controller_changed` event listener to `control.lua`.
+   - Entering or leaving map/remote view now updates the indicator position immediately without delay.
+
+3. Smooth display interpolation (anti-flicker):
+   - Added per-player value smoothing (`SMOOTH_ALPHA = 0.25`) in `storage` for the power bar, demand marker, and accumulator charge.
+   - Short load spikes or rapid view switches no longer cause harsh jumping.
+
+4. Debounced hiding when no network is found:
+   - Added `HIDE_GRACE_UPDATES = 2` so the indicator does not immediately flicker off if no electric network is detected for a single tick during transitions.

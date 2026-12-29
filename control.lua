@@ -1,8 +1,8 @@
--- Local Power Bar 0.1.7 | Lesestart
+-- Local Power Bar 0.1.8 | Lesestart
 -- Die Ereignisse ganz unten rufen update auf. Dort führt der Weg über
 -- read_grid (Netz wählen) zu measure (Werte berechnen) und zur Anzeige.
 -- Die Funktionsdefinitionen hier oben legen fest, was bei einem Aufruf passiert.
--- 
+--
 -- N zählt die Segmente pro Balken, H bestimmt ihre Höhe vor der GUI-Skalierung.
 -- 24 × 8 ergibt 192 Pixel. Für 48 Segmente bei gleicher Höhe müsste H auf 4 sinken.
 -- Die weiße Marke belegt zusätzlich 6 Pixel. Farben verwenden RGB-Werte von 0 bis 1.
@@ -12,6 +12,38 @@ local colors = {
   red={r=1,g=0.08,b=0.04}, idle={r=0.45,g=0.45,b=0.45}
 }
 
+-- Jeder Spieler hat eigene Anzeigewerte. So beeinflusst die Glättung
+-- eines Spielers im Mehrspielermodus keine andere Anzeige.
+local function get_player_state(player_index)
+  storage.lpb_players = storage.lpb_players or {}
+  local st = storage.lpb_players[player_index]
+  if not st then
+    st = {
+      smooth_fill = nil,
+      smooth_line = nil,
+      smooth_ratio = nil,
+      last_sub = nil,
+      missing_updates = 0,
+      last_remote = nil
+    }
+    storage.lpb_players[player_index] = st
+  end
+  return st
+end
+
+-- Von 40 auf 90 ergibt sich bei t = 0.25 zuerst 40 + 50 × 0.25 = 52.5.
+-- Erst nach der Berechnung runden wir auf ganze Segmente.
+local function lerp(a, b, t)
+  return a + (b - a) * t
+end
+
+-- Fehlt eine Einstellung, verwenden wir den bisherigen Abstand.
+local function setting_or(opts, name, fallback)
+  local s = opts[name]
+  if s and s.value ~= nil then return s.value end
+  return fallback
+end
+
 -- Welches Netz gehört zum gewählten Standort?
 -- opts enthält die Einstellungen des Spielers. lpb-remote wechselt zwischen
 -- Körperposition und Ansicht. Ein globales Netz der Oberfläche hat Vorrang.
@@ -19,6 +51,7 @@ local colors = {
 local function read_grid(player, opts)
   local surface, pos = player.physical_surface, player.physical_position
   if opts["lpb-remote"].value then surface,pos=player.surface,player.position end
+  if not surface or not surface.valid then return nil, "ungueltig" end
   local sub = surface.global_electric_network
   local source = "global"
   if not sub then
@@ -46,7 +79,7 @@ local function read_grid(player, opts)
     end
   end
   if not sub or not sub.valid then return nil,surface.name end
-  return sub,surface.name.." / "..source.." / Teilnetz "..sub.id
+  return sub,surface.name.." / "..source.." / Teilnetz "..sub.id,surface.index
 end
 
 -- Wie werden aus den Netzdaten sichtbare Segmente?
@@ -66,7 +99,7 @@ local function measure(f)
   -- floor(x + 0.5) rundet eine positive Segmentzahl auf die nächste ganze Zahl.
   if scale==0 then return a,b,0,0,"idle" end
   local color=a>b and "green" or (a<b*0.25 and "red" or "yellow")
-  return a,b,math.floor(N*a/scale+0.5),N*H*b/scale,color
+  return a,b,N*a/scale,N*H*b/scale,color
 end
 
 -- Übergibt dem übergeordneten GUI-Element (parent) ein einzelnes Segment.
@@ -101,11 +134,6 @@ end
 local white={r=1,g=1,b=1}
 local blue={r=0.08,g=0.55,b=1}
 
--- Originale 22x22-PNGs. Leere Zellen halten die Spalten ausgerichtet.
-
--- make_panel ruft diese Funktion zweimal auf, für oben und für unten.
--- at ist die gerade gebaute Zeile, icons und bpos sind die gewünschten Positionen.
--- Gehört keines der Symbole hierher, spart das frühe return die ganze Zeile.
 local function icon_row(parent,at,icons,bpos)
   if icons~=at and bpos~=at then return end
   local grid=parent.add{type="table",name="lpb_"..at,column_count=2,ignored_by_interaction=true}
@@ -129,10 +157,6 @@ local function icon_row(parent,at,icons,bpos)
   end
 end
 
--- Wie entsteht die Leiste? Diese Funktion erstellt die GUI einmal pro Aufbau.
--- kind wählt Rahmen oder transparenten Flow. Der vertikale Inhalt ordnet
--- obere Symbolzeile, Balken und untere Symbolzeile untereinander an.
--- Der horizontale Flow bars stellt Strom und Akku nebeneinander.
 local function make_panel(screen,kind,icons,bpos)
   clean_old(screen)
   local panel=screen.add{type=kind,name="lpb_panel",direction="vertical",ignored_by_interaction=true}
@@ -170,39 +194,68 @@ local function make_panel(screen,kind,icons,bpos)
   return panel
 end
 
--- Hier laufen Messung und Anzeige für genau einen Spieler p zusammen.
--- report ist bei /netztest wahr. Dann liefert die Mod auch bei ausgeschalteter
--- Anzeige Messwerte im Chat. Beim normalen Aufruf spart sie sich die Netzsuche,
--- wenn der Spieler die Anzeige deaktiviert hat.
 local function update(p,report)
+  if not p or not p.valid then return end
   local opts=settings.get_player_settings(p)
   local screen=p.gui.screen
+  local st=get_player_state(p.index)
   local enabled=opts["lpb-enabled"].value
   if not enabled then
+    st.last_sub = nil
     hide(screen)
     if not report then return end
   end
-  local sub,desc=read_grid(p,opts)
-  if not sub then
-    hide(screen)
+
+  local is_remote = p.controller_type == defines.controllers.remote
+  local sub,desc,surface_index=read_grid(p,opts)
+  if not sub or not sub.parent_network or not sub.parent_network.valid then
+    -- Beim nächsten Treffer beginnen wir direkt mit den neuen Werten.
+    st.last_sub = nil
+    st.missing_updates = st.missing_updates + 1
+    if st.missing_updates >= opts["lpb-hide-grace"].value or report then
+      hide(screen)
+    end
     if report then p.print(desc.." / kein Netz am Standort") end
     return
   end
+  st.missing_updates = 0
 
   -- Der Mast liefert ein Teilnetz. parent_network liefert das verbundene Gesamtnetz.
   -- Lua verteilt die fünf Rückgabewerte von measure in derselben Reihenfolge
   -- auf die Variablen. fill steuert die Füllung, line die Marke und c die Farbe.
   local f=sub.parent_network.flow_last_tick
-  local a,b,fill,line,c=measure(f)
+  local a,b,target_fill,target_line,c=measure(f)
 
   -- Nur bei positiver Kapazität teilen wir Energie durch Kapazität.
   -- min und max begrenzen den Anteil auf 0 bis 1. 82 % ergeben 20 blaue Segmente.
   -- Für die Chatmeldung gilt: Joule pro Tick × 60 / 1 000 000 ergibt MW.
   local has=f.accumulator_capacity>0
-  local ratio=has and math.max(0,math.min(1,f.accumulator_energy/f.accumulator_capacity)) or 0
-  local cells=math.floor(ratio*N+0.5)
+  local target_ratio=has and math.max(0,math.min(1,f.accumulator_energy/f.accumulator_capacity)) or 0
+
+  -- Bei einem Netz- oder Ansichtswechsel dürfen alte Werte das neue Netz
+  -- nicht verfälschen. Die Farbe c kommt immer direkt aus measure.
+  local alpha = opts["lpb-smooth-alpha"].value
+  local reset = alpha == 1 or st.last_sub ~= sub.id or st.last_surface ~= surface_index
+  if reset or st.smooth_fill == nil or st.last_remote ~= is_remote then
+    st.smooth_fill = target_fill
+    st.smooth_line = target_line
+    st.smooth_ratio = target_ratio
+  else
+    st.smooth_fill = lerp(st.smooth_fill, target_fill, alpha)
+    st.smooth_line = lerp(st.smooth_line, target_line, alpha)
+    st.smooth_ratio = lerp(st.smooth_ratio, target_ratio, alpha)
+  end
+  if st.had_accu ~= has then st.smooth_ratio = target_ratio end
+  st.had_accu = has
+  st.last_sub = sub.id
+  st.last_surface = surface_index
+  st.last_remote = is_remote
+
+  local fill = math.floor(st.smooth_fill + 0.5)
+  local cells = math.floor(st.smooth_ratio * N + 0.5)
+
   if report then
-    local charge=has and string.format(" / Akku %.1f%%",100*ratio) or " / keine Akkus"
+    local charge=has and string.format(" / Akku %.1f%%",100*target_ratio) or " / keine Akkus"
     p.print(string.format("%s / Angebot %.3f MW / Bedarf %.3f MW / Bilanz %+.3f MW (ohne Akkus)",
       desc,a*0.00006,b*0.00006,(a-b)*0.00006)..charge)
   end
@@ -228,17 +281,22 @@ local function update(p,report)
 
   -- Die Messung zählt von unten, die GUI von oben. Deshalb kehrt 1 + N minus
   -- Segmentzahl die Richtung um. Bei halbem Bedarf liegt die Marke in Zeile 13.
-  local marker=1+N-math.floor(line/H+0.5)
+  local marker=1+N-math.floor(st.smooth_line/H+0.5)
+  marker=math.max(1, math.min(N+1, marker))
+
   local s=p.display_scale
   local res=p.display_resolution
 
-  -- Die Fernansicht verschiebt die Leiste um 12 skalierte Pixel nach links.
-  -- Das ist unabhängig von der Position, die read_grid für die Messung verwendet.
-  -- x wird vom rechten Rand aus berechnet, y vom oberen. Jede Symbolzeile braucht 22 Pixel.
-  local offset=p.controller_type==defines.controllers.remote and 12 or 0
+  local right_margin = is_remote
+    and setting_or(opts, "lpb-right-remote", opts["lpb-right"].value + 12)
+    or opts["lpb-right"].value
+  local top_margin = is_remote
+    and setting_or(opts, "lpb-top-remote", opts["lpb-top"].value)
+    or opts["lpb-top"].value
+
   local extra=((icons=="top" or bpos=="top") and 22 or 0) + ((icons=="bottom" or bpos=="bottom") and 22 or 0)
-  local x=math.max(4*s, res.width-(math.max((has and bpos~="off") and 32 or 10,opts["lpb-right"].value+offset)+28)*s)
-  local y=math.max(4*s,math.min(opts["lpb-top"].value*s,res.height-(N*H+10+extra)*s))
+  local x=math.max(4*s, res.width-(math.max((has and bpos~="off") and 32 or 10,right_margin)+28)*s)
+  local y=math.max(4*s,math.min(top_margin*s,res.height-(N*H+10+extra)*s))
   x,y=math.floor(x),math.floor(y)
 
   -- key fasst die sichtbaren Werte zusammen. Gleicher Schlüssel bedeutet:
@@ -246,7 +304,7 @@ local function update(p,report)
   -- Der Wert -1 unterscheidet einen fehlenden Akku von einem leeren Akku (0).
   local key=table.concat({x,y,s,fill,marker,c,has and cells or -1},"/")
   if report then
-    p.print("LPB 0.1.7 / Blitz: "..icons.." / Batterie: "..bpos.." / [img=lpb-blitz] [img=lpb-battery]")
+    p.print("LPB 0.1.8 / Blitz: "..icons.." / Batterie: "..bpos.." / [img=lpb-blitz] [img=lpb-battery]")
   end
   if panel.tags.state==key then return end
   panel.location={x-math.floor(4*s),y-math.floor(4*s)}
@@ -272,10 +330,15 @@ local function update(p,report)
 end
 
 -- Regelmäßiger Einstieg: 1 Spielsekunde entspricht 60 Ticks.
--- Die Startup-Einstellung bestimmt das Intervall für alle verbundenen Spieler.
--- Erst beim Auslösen ruft Factorio die hier übergebene Funktion auf.
 script.on_nth_tick(60*settings.startup["lpb-interval"].value,function()
   for _,p in pairs(game.connected_players) do update(p,false) end
+end)
+
+-- Sofortige Aktualisierung beim Wechsel zwischen Körper- und Karten-/Fernansicht.
+script.on_event(defines.events.on_player_controller_changed,function(ev)
+  if ev.player_index then
+    update(game.get_player(ev.player_index),false)
+  end
 end)
 
 -- Ändert ein Spieler eine laufende Mod-Einstellung mit dem Präfix lpb-,
@@ -287,8 +350,6 @@ script.on_event(defines.events.on_runtime_mod_setting_changed,function(ev)
   end
 end)
 
--- Der Chatbefehl /netztest ruft dieselbe Funktion mit report=true auf.
--- So stammen die Diagnosewerte aus derselben Rechnung wie die Balken.
 commands.add_command("netztest","Lokales Stromnetz und Leistungsbilanz anzeigen",function(ev)
   if ev.player_index then update(game.get_player(ev.player_index),true) end
 end)
